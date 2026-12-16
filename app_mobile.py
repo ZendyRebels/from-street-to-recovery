@@ -1,5 +1,6 @@
 from datetime import datetime
 from html import escape
+import json
 from pathlib import Path
 import re
 import shutil
@@ -1377,7 +1378,7 @@ body {
 # Kerangka utama UI aplikasi Shiny
 app_ui = ui.page_fluid(
     ui.tags.head(
-        ui.tags.title("Sahabat Pulih"),
+        ui.tags.title("From Street to Recovery"),
         ui.tags.meta(
             name="viewport",
             content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover",
@@ -1387,7 +1388,7 @@ app_ui = ui.page_fluid(
         ui.tags.meta(name="theme-color", content="#2167d5"),
         ui.tags.meta(name="apple-mobile-web-app-capable", content="yes"),
         ui.tags.meta(name="apple-mobile-web-app-status-bar-style", content="default"),
-        ui.tags.meta(name="apple-mobile-web-app-title", content="Sahabat Pulih"),
+        ui.tags.meta(name="apple-mobile-web-app-title", content="From Street to Recovery"),
         ui.tags.link(
             rel="stylesheet",
             href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css",
@@ -1407,10 +1408,10 @@ app_ui = ui.page_fluid(
                 ui.div({"class": "splash-pulse-ring"}),
                 ui.div(
                     {"class": "splash-logo-circle"},
-                    ui.tags.img(src="logo.png", alt="Logo Sahabat Pulih"),
+                    ui.tags.img(src="logo.png", alt="Logo From Street to Recovery"),
                 ),
             ),
-            ui.h1("Sahabat Pulih", class_="splash-title"),
+            ui.h1("From Street to Recovery", class_="splash-title"),
             ui.p("Kepedulian Anda, awal pemulihan mereka.", class_="splash-tagline"),
         ),
         ui.tags.script(
@@ -1421,6 +1422,28 @@ app_ui = ui.page_fluid(
                         navigator.serviceWorker.register('sw.js').catch(function() {});
                     });
                 }
+
+                // Simpan & pulihkan sesi login, akun terdaftar, serta riwayat laporan di perangkat
+                var STORAGE_KEY = 'fstr_app_state_v1';
+
+                function initPersistenceHandlers() {
+                    if (!window.Shiny) return;
+                    Shiny.addCustomMessageHandler('save_fstr_state', function(payload) {
+                        try {
+                            localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+                        } catch (e) {}
+                    });
+                }
+
+                function restoreStateToShiny() {
+                    try {
+                        var raw = localStorage.getItem(STORAGE_KEY);
+                        Shiny.setInputValue('client_saved_state', raw || '{}', {priority: 'event'});
+                    } catch (e) {
+                        Shiny.setInputValue('client_saved_state', '{}', {priority: 'event'});
+                    }
+                }
+
                 var started = false;
                 function startSplashSequence() {
                     if (started) return;
@@ -1437,8 +1460,13 @@ app_ui = ui.page_fluid(
                         }
                     }, 2600);
                 }
+
+                initPersistenceHandlers();
+
                 if (window.jQuery) {
                     window.jQuery(document).one('shiny:connected', function() {
+                        initPersistenceHandlers();
+                        setTimeout(restoreStateToShiny, 60);
                         setTimeout(startSplashSequence, 150);
                     });
                 }
@@ -1450,6 +1478,7 @@ app_ui = ui.page_fluid(
         ui.output_ui("bottom_nav"),
         ui.output_ui("chat_popup_ui"),
         ui.output_ui("notif_popup_ui"),
+        ui.output_ui("state_sync_ui"),
     ),
 )
 
@@ -2331,6 +2360,7 @@ def normalize_phone(raw_phone):
 
 def server(input, output, session):
     """Logika reaktif aplikasi: autentikasi warga, pelaporan, peta, chat petugas, dan notifikasi."""
+    has_restored = reactive.value(False)
     reports = reactive.value([])
     feedback = reactive.value("")
     profile_feedback = reactive.value("")
@@ -2374,6 +2404,72 @@ def server(input, output, session):
             }
         ]
     )
+
+    # --- Pemulihan & Penyimpanan Otomatis ke Perangkat (localStorage) ---
+    @reactive.effect
+    @reactive.event(input.client_saved_state)
+    def _restore_client_state():
+        raw = input.client_saved_state() or "{}"
+        try:
+            data = json.loads(raw)
+        except Exception:
+            data = {}
+
+        if isinstance(data, dict) and data:
+            saved_accounts = data.get("accounts")
+            if isinstance(saved_accounts, list) and saved_accounts:
+                registered_accounts.set(saved_accounts)
+
+            saved_reports = data.get("reports")
+            if isinstance(saved_reports, list):
+                reports.set(saved_reports)
+
+            saved_chats = data.get("chat_messages")
+            if isinstance(saved_chats, list) and saved_chats:
+                chat_messages.set(saved_chats)
+
+            saved_notifs = data.get("notifications")
+            if isinstance(saved_notifs, list) and saved_notifs:
+                notifications.set(saved_notifs)
+
+            if isinstance(data.get("unread_notif"), int):
+                unread_notif.set(data["unread_notif"])
+
+            saved_user = data.get("user_profile")
+            if isinstance(saved_user, dict) and saved_user.get("name") and saved_user.get("phone"):
+                user_profile.set(
+                    {
+                        "name": str(saved_user["name"]),
+                        "phone": str(saved_user["phone"]),
+                    }
+                )
+                auth_mode.set("citizen")
+
+        has_restored.set(True)
+
+    @output
+    @render.ui
+    def state_sync_ui():
+        """Menyinkronkan sesi login, akun, dan laporan ke localStorage browser secara aman."""
+        if not has_restored.get():
+            return ui.div()
+        active_user = (
+            user_profile.get()
+            if auth_mode.get() == "citizen"
+            else {"name": "", "phone": ""}
+        )
+        payload = {
+            "user_profile": active_user,
+            "accounts": registered_accounts.get(),
+            "reports": reports.get(),
+            "chat_messages": chat_messages.get(),
+            "notifications": notifications.get(),
+            "unread_notif": unread_notif.get(),
+        }
+        safe_json = json.dumps(payload).replace("</", "<\\/")
+        return ui.tags.script(
+            f"try {{ localStorage.setItem('fstr_app_state_v1', JSON.stringify({safe_json})); }} catch (e) {{}}"
+        )
 
     # --- Navigasi Autentikasi Warga (Masuk | Daftar) ---
     @reactive.effect
@@ -2421,6 +2517,7 @@ def server(input, output, session):
         registered_accounts.set(
             existing + [{"name": name, "phone": phone, "password": password}]
         )
+        has_restored.set(True)
         prefill_phone.set(phone)
         login_error.set("")
         login_success.set("Pendaftaran berhasil! Silakan masuk dengan nomor ponsel dan kata sandi Anda.")
@@ -2449,6 +2546,7 @@ def server(input, output, session):
             return
 
         user_profile.set({"name": matched["name"], "phone": matched["phone"]})
+        has_restored.set(True)
         login_error.set("")
         login_success.set("")
         auth_mode.set("citizen")
@@ -2458,6 +2556,7 @@ def server(input, output, session):
     @reactive.event(input.btn_switch_role)
     def _logout_citizen():
         user_profile.set({"name": "", "phone": ""})
+        has_restored.set(True)
         login_error.set("")
         login_success.set("")
         profile_feedback.set("")
