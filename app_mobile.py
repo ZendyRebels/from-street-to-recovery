@@ -1,15 +1,143 @@
 from datetime import datetime
 from html import escape
 import json
+import os
 from pathlib import Path
 import re
 import shutil
+import urllib.parse
+import urllib.request
 
 from shiny import App, reactive, render, ui
 
 
 UPLOAD_DIR = Path(__file__).parent / "www" / "uploads"
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+
+# Konfigurasi API Key Supabase (isi lewat Environment Variables Posit Connect atau tempel langsung di sini)
+SUPABASE_URL = os.environ.get("SUPABASE_URL", "").strip().rstrip("/")
+SUPABASE_KEY = os.environ.get("SUPABASE_KEY", "").strip()
+
+
+def is_cloud_enabled():
+    """Mengecek apakah URL dan API Key Supabase sudah terpasang."""
+    return bool(SUPABASE_URL and SUPABASE_KEY)
+
+
+def sb_request(table, method="GET", query="", payload=None):
+    """Mengirim permintaan REST API ke Supabase menggunakan pustaka standar Python."""
+    if not is_cloud_enabled():
+        return None
+    url = f"{SUPABASE_URL}/rest/v1/{table}{query}"
+    headers = {
+        "apikey": SUPABASE_KEY,
+        "Authorization": f"Bearer {SUPABASE_KEY}",
+        "Content-Type": "application/json",
+        "Prefer": "return=representation",
+    }
+    body = json.dumps(payload).encode("utf-8") if payload is not None else None
+    req = urllib.request.Request(url, data=body, headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=6) as resp:
+            raw = resp.read().decode("utf-8")
+            return json.loads(raw) if raw else []
+    except Exception:
+        return None
+
+
+def fetch_cloud_reports(phone=""):
+    """Mengambil daftar laporan milik warga dari database cloud Supabase."""
+    encoded_phone = urllib.parse.quote(phone, safe="")
+    q = (
+        f"?select=*&kontak_pelapor=eq.{encoded_phone}&order=created_at.desc"
+        if phone
+        else "?select=*&order=created_at.desc"
+    )
+    rows = sb_request("reports", method="GET", query=q)
+    if rows is None:
+        return None
+    return [
+        {
+            "id": r.get("id", "-"),
+            "waktu": r.get("waktu", "-"),
+            "pelapor": r.get("pelapor", "-"),
+            "kontak_pelapor": r.get("kontak_pelapor", "-"),
+            "provinsi": r.get("provinsi", "-"),
+            "kabupaten/kota": r.get("kabupaten_kota", "-"),
+            "kecamatan": r.get("kecamatan", "-"),
+            "desa/kelurahan": r.get("desa_kelurahan", "-"),
+            "pengamatan": r.get("pengamatan", "-"),
+            "peran pelapor": r.get("peran_pelapor", "Warga"),
+            "lampiran": r.get("lampiran", "Tidak ada"),
+            "status": r.get("status", "Menunggu verifikasi"),
+        }
+        for r in rows
+    ]
+
+
+def push_cloud_report(report_dict, details_text):
+    """Mengirim laporan baru warga ke database cloud agar langsung terbaca di web petugas."""
+    lat, lng = (
+        (-7.7176, 110.3545)
+        if report_dict.get("provinsi") == "DI Yogyakarta"
+        else (-6.5971, 106.8060)
+    )
+    payload = {
+        "id": report_dict["id"],
+        "waktu": report_dict["waktu"],
+        "pelapor": report_dict["pelapor"],
+        "kontak_pelapor": report_dict["kontak_pelapor"],
+        "provinsi": report_dict["provinsi"],
+        "kabupaten_kota": report_dict["kabupaten/kota"],
+        "kecamatan": report_dict["kecamatan"],
+        "desa_kelurahan": report_dict["desa/kelurahan"],
+        "pengamatan": report_dict["pengamatan"],
+        "uraian": details_text,
+        "peran_pelapor": report_dict["peran pelapor"],
+        "lampiran": report_dict["lampiran"],
+        "status": report_dict["status"],
+        "rujukan": "Belum ditentukan",
+        "catatan_petugas": "Menunggu verifikasi awal oleh petugas instansi.",
+        "lat": lat,
+        "lng": lng,
+    }
+    return sb_request("reports", method="POST", payload=payload)
+
+
+def fetch_cloud_chats(report_id):
+    """Mengambil riwayat chat koordinasi antara warga dan petugas."""
+    encoded_id = urllib.parse.quote(report_id, safe="")
+    rows = sb_request(
+        "chat_messages",
+        method="GET",
+        query=f"?select=*&report_id=eq.{encoded_id}&order=created_at.asc",
+    )
+    if rows is None:
+        return None
+    return [
+        {
+            "sender": m.get("sender", "Petugas"),
+            "is_officer": bool(m.get("is_officer", False)),
+            "time": m.get("time_label", "-"),
+            "text": m.get("text", ""),
+        }
+        for m in rows
+    ]
+
+
+def push_cloud_chat(report_id, sender, is_officer, time_label, text):
+    """Menyimpan pesan chat baru ke database cloud."""
+    return sb_request(
+        "chat_messages",
+        method="POST",
+        payload={
+            "report_id": report_id,
+            "sender": sender,
+            "is_officer": is_officer,
+            "time_label": time_label,
+            "text": text,
+        },
+    )
 
 
 DEMO_SERVICES = [
@@ -1954,7 +2082,7 @@ def services_page(selected_filter="Semua"):
 
 
 def render_services_results(search_query="", selected_filter="Semua"):
-    """Merender peta interaktif Leaflet dan daftar fasilitas kesehatan yang sesuai."""
+    """Merender peta interaktif Leaflet (Esri World Street Map tanpa API Key) dan daftar faskes."""
     query = search_query.strip()
 
     if not query:
@@ -1968,8 +2096,8 @@ def render_services_results(search_query="", selected_filter="Semua"):
                 }
                 var map = L.map('service-map', { zoomControl: false }).setView([-7.15, 108.5], 6);
                 window._fstrMap = map;
-                L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-                    attribution: '&copy; OpenStreetMap',
+                L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}', {
+                    attribution: 'Tiles &copy; Esri',
                     maxZoom: 19
                 }).addTo(map);
             }
@@ -2120,8 +2248,8 @@ def render_services_results(search_query="", selected_filter="Semua"):
             var map = L.map('service-map', {{ zoomControl: false }}).setView([centerLat, centerLng], 12);
             window._fstrMap = map;
 
-            L.tileLayer('https://tile.openstreetmap.org/{{z}}/{{x}}/{{y}}.png', {{
-                attribution: '&copy; OpenStreetMap',
+            L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{{z}}/{{y}}/{{x}}', {{
+                attribution: 'Tiles &copy; Esri',
                 maxZoom: 19
             }}).addTo(map);
 
@@ -2236,7 +2364,7 @@ def status_page(reports):
             {"class": "panel"},
             ui.h2("Riwayat laporan", class_="page-card-title"),
             ui.p(
-                "Data hanya tersimpan sementara di memori aplikasi dan belum dikirim ke instansi mana pun.",
+                "Data tersimpan di perangkat Anda dan otomatis tersinkronisasi jika terhubung ke server rujukan.",
                 class_="helper",
             ),
             make_table(
@@ -2475,6 +2603,23 @@ def server(input, output, session):
             f"try {{ localStorage.setItem('fstr_app_state_v1', JSON.stringify({safe_json})); }} catch (e) {{}}"
         )
 
+    @reactive.effect
+    def _sync_cloud_mobile():
+        """Menarik pembaruan status laporan & balasan chat petugas secara otomatis jika API Key aktif."""
+        if not is_cloud_enabled():
+            return
+        reactive.invalidate_later(8)
+        phone = (user_profile.get().get("phone") or "").strip()
+        if not phone:
+            return
+        cloud_rpts = fetch_cloud_reports(phone)
+        if cloud_rpts is not None:
+            reports.set(cloud_rpts)
+        active_rpt_id = cloud_rpts[0]["id"] if cloud_rpts else "UMUM"
+        cloud_msgs = fetch_cloud_chats(active_rpt_id)
+        if cloud_msgs:
+            chat_messages.set(cloud_msgs)
+
     # --- Navigasi Autentikasi Warga (Masuk | Daftar) ---
     @reactive.effect
     @reactive.event(input.btn_citizen_tab_login, input.btn_citizen_switch_to_login)
@@ -2707,8 +2852,8 @@ def server(input, output, session):
                     {"class": "info-popup-card"},
                     ui.h4("Privasi dan batas penggunaan"),
                     ui.p(
-                        "Versi ini adalah prototipe akademik. Data laporan hanya berada di memori "
-                        "aplikasi selama sesi berjalan. Jangan gunakan untuk menyimpan data kasus nyata."
+                        "Versi ini adalah prototipe akademik. Data laporan tersimpan lokal di perangkat "
+                        "dan siap disinkronkan ke dashboard petugas berwenang."
                     ),
                 ),
             ),
@@ -2872,7 +3017,9 @@ def server(input, output, session):
             feedback.set("Lengkapi minimal kabupaten/kota, desa/kelurahan, dan uraian pengamatan.")
             return
 
-        report_id = f"RPT-{len(reports.get()) + 1:03d}"
+        all_cloud = fetch_cloud_reports("") if is_cloud_enabled() else None
+        next_num = (len(all_cloud) if all_cloud is not None else len(reports.get())) + 1
+        report_id = f"RPT-{next_num:03d}"
         lampiran_nama = "Tidak ada"
         uploaded = input.media_file()
         if uploaded:
@@ -2889,6 +3036,7 @@ def server(input, output, session):
         prof = user_profile.get()
         sender_label = prof.get("name") or "Warga Pelapor"
         sender_contact = prof.get("phone") or "-"
+        details_clean = input.details().strip()
 
         new_report = {
             "id": report_id,
@@ -2908,6 +3056,8 @@ def server(input, output, session):
             "lampiran": lampiran_nama,
             "status": "Menunggu verifikasi",
         }
+        if is_cloud_enabled():
+            push_cloud_report(new_report, details_clean)
         reports.set([new_report] + reports.get())
         notifications.set(
             [
@@ -3010,6 +3160,9 @@ def server(input, output, session):
             return
         sender_name = user_profile.get().get("name") or "Warga Pelapor"
         now_str = datetime.now().strftime("%H:%M")
+        latest_rpt = reports.get()[0]["id"] if reports.get() else "UMUM"
+        if is_cloud_enabled():
+            push_cloud_chat(latest_rpt, sender_name, False, now_str, txt)
         updated = chat_messages.get() + [
             {
                 "sender": sender_name,
