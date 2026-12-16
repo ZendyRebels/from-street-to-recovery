@@ -1,0 +1,25 @@
+{
+  "name": "From Street to Recovery",
+  "short_name": "Street2Recovery",
+  "description": "Layanan pelaporan dan rujukan kesehatan jiwa masyarakat secara aman.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#f0f6fd",
+  "theme_color": "#2167d5",
+  "icons": [
+    {
+      "src": "logo.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "logo.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
