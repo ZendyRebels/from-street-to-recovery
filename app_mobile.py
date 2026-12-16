@@ -7,14 +7,10 @@ import shutil
 
 from shiny import App, reactive, render, ui
 
-# Prototipe akademik: data laporan hanya tersimpan di memori selama sesi aplikasi berjalan.
-# Data layanan di bawah adalah data contoh dan wajib diverifikasi sebelum digunakan nyata.
 
-# Folder penyimpanan file lampiran (foto, video, dokumen) di dalam static assets www/
 UPLOAD_DIR = Path(__file__).parent / "www" / "uploads"
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
-# Direktori contoh fasilitas kesehatan & layanan rujukan per wilayah
 DEMO_SERVICES = [
     {
         "name": "UPTD Puskesmas Bogor Tengah",
