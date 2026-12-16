@@ -11,6 +11,7 @@ from shiny import App, reactive, render, ui
 UPLOAD_DIR = Path(__file__).parent / "www" / "uploads"
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
+
 DEMO_SERVICES = [
     {
         "name": "UPTD Puskesmas Bogor Tengah",
@@ -1374,7 +1375,7 @@ body {
 # Kerangka utama UI aplikasi Shiny
 app_ui = ui.page_fluid(
     ui.tags.head(
-        ui.tags.title("From Street to Recovery"),
+        ui.tags.title("Sahabat Pulih"),
         ui.tags.meta(
             name="viewport",
             content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover",
@@ -1384,7 +1385,7 @@ app_ui = ui.page_fluid(
         ui.tags.meta(name="theme-color", content="#2167d5"),
         ui.tags.meta(name="apple-mobile-web-app-capable", content="yes"),
         ui.tags.meta(name="apple-mobile-web-app-status-bar-style", content="default"),
-        ui.tags.meta(name="apple-mobile-web-app-title", content="From Street to Recovery"),
+        ui.tags.meta(name="apple-mobile-web-app-title", content="Sahabat Pulih"),
         ui.tags.link(
             rel="stylesheet",
             href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css",
@@ -1404,10 +1405,10 @@ app_ui = ui.page_fluid(
                 ui.div({"class": "splash-pulse-ring"}),
                 ui.div(
                     {"class": "splash-logo-circle"},
-                    ui.tags.img(src="logo.png", alt="Logo From Street to Recovery"),
+                    ui.tags.img(src="logo.png", alt="Logo Sahabat Pulih"),
                 ),
             ),
-            ui.h1("From Street to Recovery", class_="splash-title"),
+            ui.h1("Sahabat Pulih", class_="splash-title"),
             ui.p("Kepedulian Anda, awal pemulihan mereka.", class_="splash-tagline"),
         ),
         ui.tags.script(
