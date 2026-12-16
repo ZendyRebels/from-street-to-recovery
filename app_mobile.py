@@ -1739,10 +1739,13 @@ def home_page(reports, user_profile=None, unread_notif=0):
             ui.p(welcome_text, class_="welcome"),
             ui.h2("Kepedulian Anda, awal pemulihan mereka.", style="font-weight: 680; font-size: 18px;"),
             ui.p(
-                ui.tags.img(
-                    src="shield.png",
-                    alt="Aman",
-                    style="width: 16px; height: 16px; vertical-align: -3px; margin-right: 6px; mix-blend-mode: screen;",
+                ui.HTML(
+                    '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
+                    'stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" '
+                    'style="vertical-align:-3px;margin-right:6px;">'
+                    '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>'
+                    '<polyline points="9 12 11 14 15 10"/>'
+                    "</svg>"
                 ),
                 "Pelaporan aman • Bukan layanan diagnosis",
                 class_="disclaimer",
@@ -2057,7 +2060,11 @@ def render_services_results(search_query="", selected_filter="Semua"):
                     {"class": "service-card-top"},
                     ui.div(
                         {"class": "service-icon-box"},
-                        ui.tags.img(src=icon_file, alt=svc["level"]),
+                        ui.tags.img(
+                            src=icon_file,
+                            alt=svc["level"],
+                            onerror="this.style.display='none';this.parentElement.textContent='🏥';",
+                        ),
                     ),
                     ui.div(
                         {"class": "service-card-body"},
